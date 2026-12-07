@@ -53,10 +53,8 @@ fun TacheDialog(initial: Tache, onDismiss: () -> Unit) {
         DateField("Échéance", t.echeance) { t = t.copy(echeance = it) }
         ChoiceField("Sujet", optionsSujets(sujets), t.sujetId, { t = t.copy(sujetId = it) })
         ChoiceField("Contact", optionsContacts(contacts), t.contactId, { t = t.copy(contactId = it) })
-        if (initial.id != 0L) {
-            Text("Contacter", style = MaterialTheme.typography.labelMedium)
-            ActionsContact(t.contactId, t.sujetId, t.titre)
-            Indication("L'appel, le SMS ou l'e-mail sera rangé dans le sujet de la tâche.")
+        if (initial.id == 0L) {
+            Indication("Après l'enregistrement, ouvrez la tâche pour l'appeler, écrire, prendre une photo ou lier des éléments.")
         }
     }
 }
@@ -141,6 +139,7 @@ fun AppelDialog(initial: Appel, onDismiss: () -> Unit) {
     ) {
         Text("${a.numero.ifBlank { "Numéro masqué" }}\n${jourHeure(a.date)} · ${duree(a.dureeSec)}")
         if (a.fichier != null) Text("🎙 Enregistrement disponible", style = MaterialTheme.typography.bodySmall)
+        TachesLiees(TypeLien.APPEL, initial.id)
         ChoiceField("Contact", optionsContacts(contacts), a.contactId, { a = a.copy(contactId = it) })
         if (a.contactId == null && a.numero.isNotBlank()) {
             TextButton(onClick = {

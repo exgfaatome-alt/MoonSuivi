@@ -8,6 +8,7 @@ Application de suivi d'activité : **sujets**, **contacts**, **tâches en kanban
 |---|---|
 | **Tableau de bord** | Écran d'accueil : tâches ouvertes / en retard / du jour, sujets actifs, avancement du kanban, sujets par catégorie, échanges des 7 derniers jours, activité récente. |
 | **Tâches** | Kanban avec **priorités** (basse, normale, haute ⬆, urgente 🔥 encadrée de rouge ; filtres et tri par priorité) et **colonnes configurables** (nom, couleur, ordre, limite de cartes, colonne « terminé » ✓). **Glisser-déposer** : appui long sur une carte puis glissez-la (défilement automatique près des bords). |
+| **Fiche d'une tâche** | Toucher une tâche ouvre sa fiche : actions (Appeler, SMS, E-mail, 📷 Photo, 📎 Fichier), éléments liés (un ou plusieurs appels, images du dossier, documents, e-mails, SMS), historique complet. Tout ce qui est lié à la tâche est rangé automatiquement dans le dossier de son sujet. |
 | **Agenda** | Calendrier mensuel des échéances et des appels. |
 | **Sujets** | Sujets classés par **catégorie** (couleurs, filtre) et statut. Fiche : tâches, contacts liés, journal de suivi, boutons Appeler / SMS / E-mail. |
 | **Dossier 📂** (dans chaque sujet) | Toutes les pièces du sujet : photos prises avec l'appareil, fichiers du téléphone, pièces jointes des e-mails (automatique), appels avec enregistrement, e-mails, SMS. Ouvrir, partager, renommer, annoter, déplacer, envoyer par e-mail. |
@@ -28,6 +29,7 @@ MoonSuivi tourne en permanence en arrière-plan (notification discrète « MoonS
 - **Téléphoner** : appel direct depuis une fiche contact, un sujet ou un échange.
 - **SMS** : envoyé directement depuis l'appli ; les SMS reçus de vos contacts sont enregistrés automatiquement.
 - **E-mail** : envoyé directement si la messagerie est configurée (Réglages ⚙), sinon via votre appli e-mail.
+- **Plusieurs boîtes mail** : Réglages › Boîtes mail (Pro, Perso…). Toutes sont relevées ; à l'envoi on choisit la boîte d'expédition.
 - **Suivi des e-mails** : MoonSuivi relève votre boîte toutes les 30 min et importe les e-mails reçus de / envoyés à vos contacts. Une réponse est rattachée automatiquement au même sujet que le message d'origine (même objet).
 - Depuis Gmail/Outlook, **Partager › MoonSuivi** enregistre un e-mail dans un sujet.
 

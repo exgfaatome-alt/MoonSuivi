@@ -3,6 +3,7 @@ package com.moonsuivi.app.mail
 import android.content.Context
 import android.text.Html
 import com.moonsuivi.app.data.Canal
+import com.moonsuivi.app.data.CompteMail
 import com.moonsuivi.app.data.ConfigMail
 import com.moonsuivi.app.data.Contact
 import com.moonsuivi.app.data.Document
@@ -124,38 +125,73 @@ object Courrier {
         return mid
     }
 
-    /** Importe les nouveaux e-mails reçus de / envoyés à vos contacts. Renvoie le nombre importé. */
-    fun synchroniser(ctx: Context): Int {
-        val c = Prefs.mail(ctx)
-        if (!c.configuree) return 0
+    /** Reprend l'ancienne configuration (une seule boîte, dans les réglages) dans la liste des boîtes mail. */
+    fun migrerAncienneBoite(ctx: Context) {
         Repo.init(ctx)
+        if (Prefs.boiteMigree(ctx)) return
+        val ancienne = Prefs.mail(ctx)
+        if (ancienne.configuree && Repo.comptesMail().none { it.utilisateur.equals(ancienne.utilisateur, true) }) {
+            val id = Repo.saveCompteMail(
+                CompteMail(
+                    nom = ancienne.utilisateur,
+                    imapHote = ancienne.imapHote, imapPort = ancienne.imapPort,
+                    smtpHote = ancienne.smtpHote, smtpPort = ancienne.smtpPort,
+                    utilisateur = ancienne.utilisateur, motDePasse = ancienne.motDePasse,
+                    auto = ancienne.auto
+                )
+            )
+            Repo.etatSyncCompte(id, Prefs.mailDernierSync(ctx), null)
+        }
+        Prefs.setBoiteMigree(ctx)
+    }
+
+    data class Bilan(val nouveaux: Int, val erreurs: List<String>)
+
+    /** Relève toutes les boîtes mail configurées (ou seulement celles en relève automatique). */
+    fun synchroniser(ctx: Context, seulementAuto: Boolean = false): Bilan {
+        migrerAncienneBoite(ctx)
+        var n = 0
+        val erreurs = mutableListOf<String>()
+        Repo.comptesMail().filter { it.configure && (!seulementAuto || it.auto) }.forEach { c ->
+            try {
+                n += synchroniserCompte(ctx, c)
+            } catch (e: Exception) {
+                erreurs += "${c.libelle} : ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        return Bilan(n, erreurs)
+    }
+
+    /** Importe les nouveaux e-mails d'une boîte reçus de / envoyés à vos contacts. Renvoie le nombre importé. */
+    fun synchroniserCompte(ctx: Context, compte: CompteMail): Int {
+        Repo.init(ctx)
+        val c = compte.config()
         val contacts = Repo.contacts().filter { emailsDe(it).isNotEmpty() }
         val maintenant = System.currentTimeMillis()
         if (contacts.isEmpty()) {
-            Prefs.setMailDernierSync(ctx, maintenant)
-            Prefs.setMailErreur(ctx, null)
+            Repo.etatSyncCompte(compte.id, maintenant, null)
+            Repo.notifyChanged()
             return 0
         }
-        val dernier = Prefs.mailDernierSync(ctx)
-        val depuis = if (dernier > 0) dernier - 24L * 3600 * 1000 else maintenant - 60L * 24 * 3600 * 1000
+        val depuis = if (compte.dernierSync > 0) compte.dernierSync - 24L * 3600 * 1000
+        else maintenant - 60L * 24 * 3600 * 1000
 
         var n = 0
         try {
             val store = connecter(session(c), c)
             try {
-                n += lireDossier(ctx, store.getFolder("INBOX"), true, depuis, contacts)
-                dossierEnvoyes(store)?.let { n += lireDossier(ctx, it, false, depuis, contacts) }
+                n += lireDossier(ctx, compte.id, store.getFolder("INBOX"), true, depuis, contacts)
+                dossierEnvoyes(store)?.let { n += lireDossier(ctx, compte.id, it, false, depuis, contacts) }
             } finally {
                 runCatching { store.close() }
             }
-            Prefs.setMailDernierSync(ctx, maintenant)
-            Prefs.setMailErreur(ctx, null)
+            Repo.etatSyncCompte(compte.id, maintenant, null)
         } catch (e: Exception) {
-            Prefs.setMailErreur(ctx, e.message ?: e.javaClass.simpleName)
-            if (n > 0) Repo.notifyChanged()
+            Repo.etatSyncCompte(compte.id, null, e.message ?: e.javaClass.simpleName)
+            Repo.notifyChanged()
             throw e
         }
-        if (n > 0) Repo.notifyChanged()
+        Repo.notifyChanged()
         return n
     }
 
@@ -178,7 +214,9 @@ object Courrier {
     private fun contactPour(adresse: String, contacts: List<Contact>): Contact? =
         contacts.firstOrNull { c -> emailsDe(c).any { it.equals(adresse, ignoreCase = true) } }
 
-    private fun lireDossier(ctx: Context, f: Folder, recu: Boolean, depuis: Long, contacts: List<Contact>): Int {
+    private fun lireDossier(
+        ctx: Context, compteId: Long, f: Folder, recu: Boolean, depuis: Long, contacts: List<Contact>
+    ): Int {
         f.open(Folder.READ_ONLY)
         try {
             val terme = if (recu) ReceivedDateTerm(ComparisonTerm.GE, Date(depuis))
@@ -219,7 +257,8 @@ object Courrier {
                             objet = objet,
                             contenu = sansCitation(texteDe(m)).take(8000),
                             date = dateMsg,
-                            messageId = mid
+                            messageId = mid,
+                            compteId = compteId
                         ),
                         notifier = false
                     )

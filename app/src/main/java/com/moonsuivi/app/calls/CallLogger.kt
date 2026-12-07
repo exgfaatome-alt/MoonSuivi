@@ -8,6 +8,7 @@ import com.moonsuivi.app.data.Appel
 import com.moonsuivi.app.data.Prefs
 import com.moonsuivi.app.data.Repo
 import com.moonsuivi.app.data.TypeAppel
+import com.moonsuivi.app.data.TypeLien
 import java.io.File
 
 /**
@@ -52,17 +53,19 @@ object CallLogger {
 
                 // Appel lancé depuis une tâche ou un sujet : on le rattache au même sujet
                 var sujet: Long? = null
-                Prefs.appelEnAttente(ctx)?.let { (num, sid, quand) ->
-                    if (type == TypeAppel.SORTANT && sid > 0 &&
-                        com.moonsuivi.app.data.normaliserNumero(num) == com.moonsuivi.app.data.normaliserNumero(numero) &&
-                        date >= quand - 60_000 && date <= quand + 30 * 60_000
+                var tache: Long? = null
+                Prefs.appelEnAttente(ctx)?.let { prevu ->
+                    if (type == TypeAppel.SORTANT &&
+                        com.moonsuivi.app.data.normaliserNumero(prevu.numero) == com.moonsuivi.app.data.normaliserNumero(numero) &&
+                        date >= prevu.date - 60_000 && date <= prevu.date + 30 * 60_000
                     ) {
-                        sujet = sid
+                        sujet = prevu.sujetId
+                        tache = prevu.tacheId
                         Prefs.effacerAppelEnAttente(ctx)
                     }
                 }
 
-                Repo.saveAppel(
+                val idAppel = Repo.saveAppel(
                     Appel(
                         numero = numero,
                         sujetId = sujet,
@@ -74,6 +77,8 @@ object CallLogger {
                     ),
                     notifier = false
                 )
+                // Appel lancé depuis une tâche : il est lié à la tâche (et rangé dans son dossier)
+                tache?.let { Repo.lierTache(it, TypeLien.APPEL, idAppel, notifier = false) }
                 n++
             }
         }

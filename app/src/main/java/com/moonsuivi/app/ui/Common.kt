@@ -54,6 +54,7 @@ sealed class Ecran {
     object Aide : Ecran()
     data class SujetDetail(val id: Long) : Ecran()
     data class Dossier(val sujetId: Long) : Ecran()
+    data class TacheDetail(val id: Long) : Ecran()
     data class ContactDetail(val id: Long) : Ecran()
 }
 
@@ -61,6 +62,12 @@ sealed class Ecran {
 val LocalColonnes = compositionLocalOf<List<com.moonsuivi.app.data.Colonne>> { emptyList() }
 
 const val UN_JOUR: Long = 24L * 3600 * 1000
+
+/** Navigation accessible partout (ex. : ouvrir la fiche d'une tâche depuis une carte). */
+val LocalOuvrir = compositionLocalOf<((Ecran) -> Unit)?> { null }
+
+/** Nombre d'éléments liés à chaque tâche (badge 🔗). */
+val LocalNbLiens = compositionLocalOf<Map<Long, Int>> { emptyMap() }
 
 // ---------- Données réactives ----------
 /** Relit les données à chaque modification de la base. */
@@ -108,10 +115,11 @@ fun couleurStatut(s: StatutSujet): Color = when (s) {
 
 // ---------- Actions système ----------
 /** Appelle directement (permission « Appels ») sinon ouvre le clavier avec le numéro. */
-fun appeler(ctx: Context, numero: String, sujetId: Long? = null) {
+fun appeler(ctx: Context, numero: String, sujetId: Long? = null, tacheId: Long? = null) {
     val n = numero.split('/', ',', ';').first().trim()
     if (n.isBlank()) return
-    if (sujetId != null) Prefs.setAppelEnAttente(ctx, n, sujetId)
+    if (sujetId != null || tacheId != null) Prefs.setAppelEnAttente(ctx, n, sujetId, tacheId)
+    if (tacheId != null) Repo.noterActionTache(tacheId, "📞 appel vers $n")
     val direct = ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
     val action = if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL
     runCatching { ctx.startActivity(Intent(action, Uri.parse("tel:" + Uri.encode(n)))) }
@@ -399,5 +407,23 @@ fun SelecteurPriorite(valeur: Int, onChange: (Int) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** Historique d'un élément : les tâches auxquelles il est lié (cliquables). */
+@Composable
+fun TachesLiees(type: com.moonsuivi.app.data.TypeLien, elementId: Long) {
+    if (elementId == 0L) return
+    val taches = rememberData(type, elementId) { Repo.tachesLiees(type, elementId) }
+    val ouvrir = LocalOuvrir.current
+    if (taches.isEmpty()) return
+    Text("🔗 Lié aux tâches :", style = MaterialTheme.typography.labelMedium)
+    taches.forEach { t ->
+        Text(
+            "• ${t.titre}",
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.clickable { ouvrir?.invoke(Ecran.TacheDetail(t.id)) }
+        )
     }
 }

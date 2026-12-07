@@ -247,7 +247,7 @@ fun DossierScreen(sujetId: Long, ouvrir: (Ecran) -> Unit) {
 }
 
 @Composable
-private fun Miniature(d: Document, modifier: Modifier, onClick: () -> Unit) {
+fun Miniature(d: Document, modifier: Modifier, onClick: () -> Unit) {
     val image by produceState<ImageBitmap?>(null, d.chemin) {
         value = withContext(Dispatchers.IO) { runCatching { Fichiers.miniature(d.chemin, 300)?.asImageBitmap() }.getOrNull() }
     }
@@ -293,7 +293,7 @@ private fun DocumentLigne(d: Document, origine: String?, onOuvrir: () -> Unit, o
 }
 
 @Composable
-private fun ApercuPhoto(d: Document, onDismiss: () -> Unit, onActions: () -> Unit) {
+fun ApercuPhoto(d: Document, onDismiss: () -> Unit, onActions: () -> Unit, libelleAction: String = "Plus…") {
     val ctx = LocalContext.current
     val image by produceState<ImageBitmap?>(null, d.chemin) {
         value = withContext(Dispatchers.IO) { runCatching { Fichiers.miniature(d.chemin, 1400)?.asImageBitmap() }.getOrNull() }
@@ -315,7 +315,7 @@ private fun ApercuPhoto(d: Document, onDismiss: () -> Unit, onActions: () -> Uni
                 Row {
                     TextButton(onClick = { Fichiers.ouvrir(ctx, d) }) { Text("Ouvrir") }
                     TextButton(onClick = { Fichiers.partager(ctx, listOf(d)) }) { Text("Partager") }
-                    TextButton(onClick = onActions) { Text("Plus…") }
+                    TextButton(onClick = onActions) { Text(libelleAction) }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text("Fermer") }
                 }
@@ -359,6 +359,7 @@ private fun ActionsDocument(initial: Document, onDismiss: () -> Unit) {
             Indication("Pièce jointe d'un e-mail : elle suit le sujet auquel l'e-mail est rattaché.")
         }
         Indication("${Fichiers.tailleLisible(initial.taille)} · ajouté le ${jourHeure(initial.date)}")
+        TachesLiees(TypeLien.DOCUMENT, initial.id)
     }
 }
 

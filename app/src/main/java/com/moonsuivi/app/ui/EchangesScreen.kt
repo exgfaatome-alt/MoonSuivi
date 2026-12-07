@@ -104,13 +104,12 @@ fun EchangesScreen() {
                                 val nA = runCatching {
                                     CallLogger.sync(ctx, System.currentTimeMillis() - 30L * 24 * 3600 * 1000)
                                 }.getOrDefault(0)
-                                if (Prefs.mail(ctx).configuree) {
-                                    try {
-                                        val nM = Courrier.synchroniser(ctx)
-                                        "$nA appel(s) et $nM e-mail(s) importé(s)"
-                                    } catch (e: Exception) {
-                                        "$nA appel(s) importé(s) — e-mails : échec (${e.message})"
-                                    }
+                                Courrier.migrerAncienneBoite(ctx)
+                                val nbBoites = Repo.comptesMail().count { it.configure }
+                                if (nbBoites > 0) {
+                                    val bilan = Courrier.synchroniser(ctx)
+                                    "$nA appel(s) et ${bilan.nouveaux} e-mail(s) importé(s) ($nbBoites boîte(s) mail)" +
+                                        if (bilan.erreurs.isNotEmpty()) "\n⚠ " + bilan.erreurs.joinToString("\n⚠ ") else ""
                                 } else {
                                     "$nA appel(s) importé(s). Configurez votre messagerie dans Réglages ⚙ pour suivre les e-mails."
                                 }

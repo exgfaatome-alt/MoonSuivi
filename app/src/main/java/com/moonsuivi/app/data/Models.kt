@@ -28,7 +28,8 @@ data class EntreeJournal(
     val type: TypeJournal = TypeJournal.NOTE,
     val texte: String = "",
     val sujetId: Long? = null,
-    val contactId: Long? = null
+    val contactId: Long? = null,
+    val tacheId: Long? = null
 )
 
 /** Couleurs proposées pour les colonnes et les catégories. */
@@ -136,7 +137,8 @@ data class Echange(
     val objet: String = "",
     val contenu: String = "",
     val date: Long = System.currentTimeMillis(),
-    val messageId: String? = null
+    val messageId: String? = null,
+    val compteId: Long? = null          // boîte mail d'où vient / par où est parti l'e-mail
 )
 
 /** Pièces du dossier d'un sujet. */
@@ -160,4 +162,32 @@ data class Document(
     val note: String = ""
 ) {
     val estImage: Boolean get() = mime.startsWith("image/")
+}
+
+/** Éléments qu'on peut lier à une tâche. */
+enum class TypeLien(val label: String) {
+    APPEL("Appel"),
+    DOCUMENT("Photo / document"),
+    ECHANGE("E-mail / SMS")
+}
+
+/** Une boîte mail (on peut en avoir plusieurs). */
+data class CompteMail(
+    val id: Long = 0,
+    val nom: String = "",
+    val imapHote: String = "",
+    val imapPort: Int = 993,
+    val smtpHote: String = "",
+    val smtpPort: Int = 465,
+    val utilisateur: String = "",
+    val motDePasse: String = "",
+    val auto: Boolean = true,
+    val dernierSync: Long = 0,
+    val erreur: String? = null
+) {
+    val libelle: String get() = nom.ifBlank { utilisateur }
+    val configure: Boolean
+        get() = imapHote.isNotBlank() && smtpHote.isNotBlank() && utilisateur.isNotBlank() && motDePasse.isNotBlank()
+
+    fun config() = ConfigMail(imapHote, imapPort, smtpHote, smtpPort, utilisateur, motDePasse, auto)
 }

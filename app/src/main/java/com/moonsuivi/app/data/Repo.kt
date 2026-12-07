@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
 
-private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "moonsuivi.db", null, 4) {
+private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "moonsuivi.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE sujets(id INTEGER PRIMARY KEY AUTOINCREMENT, titre TEXT NOT NULL, " +
@@ -47,6 +47,7 @@ private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "moonsuivi.db", null, 4) 
         if (depuis < 2) creerEchanges(db)
         if (depuis < 3) versionTrois(db)
         if (depuis < 4) versionQuatre(db)
+        if (depuis < 5) versionCinq(db)
     }
 
     /** v3 : colonnes configurables, ordre manuel des tâches, catégories, journal. */
@@ -84,6 +85,24 @@ private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "moonsuivi.db", null, 4) 
                 "type TEXT NOT NULL, texte TEXT NOT NULL, sujet_id INTEGER, contact_id INTEGER)"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_journal_date ON journal(date)")
+    }
+
+    /** v5 : éléments liés aux tâches, historique par tâche, plusieurs boîtes mail. */
+    private fun versionCinq(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS tache_liens(tache_id INTEGER NOT NULL, type TEXT NOT NULL, " +
+                "element_id INTEGER NOT NULL, date INTEGER NOT NULL, PRIMARY KEY(tache_id, type, element_id))"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_liens_element ON tache_liens(type, element_id)")
+        db.execSQL("ALTER TABLE journal ADD COLUMN tache_id INTEGER")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_journal_tache ON journal(tache_id)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS comptes_mail(id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT NOT NULL DEFAULT '', " +
+                "imap_hote TEXT NOT NULL, imap_port INTEGER NOT NULL, smtp_hote TEXT NOT NULL, smtp_port INTEGER NOT NULL, " +
+                "utilisateur TEXT NOT NULL, mot_de_passe TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 1, " +
+                "dernier_sync INTEGER NOT NULL DEFAULT 0, erreur TEXT)"
+        )
+        db.execSQL("ALTER TABLE echanges ADD COLUMN compte_id INTEGER")
     }
 
     /** v4 : pièces du dossier (photos, documents, pièces jointes d'e-mails). */
@@ -366,16 +385,22 @@ object Repo {
             w.update("taches", cv, "id=?", arrayOf(t.id.toString())); t.id
         }
         if (avant == null) {
-            journaliser(TypeJournal.TACHE, "Nouvelle tâche : ${t.titre}", t.sujetId, t.contactId)
+            journaliser(TypeJournal.TACHE, "Nouvelle tâche : ${t.titre}", t.sujetId, t.contactId, id)
         } else if (avant.colonneId != colonne) {
-            journaliserDeplacement(t.titre, avant.colonneId, colonne, t.sujetId, t.contactId)
+            journaliserDeplacement(t.titre, avant.colonneId, colonne, t.sujetId, t.contactId, id)
         }
         if (avant != null && avant.priorite != t.priorite) {
             journaliser(
                 TypeJournal.TACHE,
                 "« ${t.titre} » : priorité ${libellePriorite(avant.priorite).lowercase()} → ${libellePriorite(t.priorite).lowercase()}",
-                t.sujetId, t.contactId
+                t.sujetId, t.contactId, id
             )
+        }
+        if (avant != null && avant.sujetId != t.sujetId) {
+            val nom = t.sujetId?.let { sujet(it)?.titre } ?: "aucun"
+            journaliser(TypeJournal.TACHE, "« ${t.titre} » rattachée au sujet : $nom", t.sujetId, t.contactId, id)
+            // Les éléments de la tâche suivent son sujet (dossier)
+            if (t.sujetId != null) propagerSujet(id, t.sujetId)
         }
         toucherSujet(t.sujetId)
         notifyChanged()
@@ -401,7 +426,7 @@ object Repo {
             db.endTransaction()
         }
         if (t.colonneId != colonneId) {
-            journaliserDeplacement(t.titre, t.colonneId, colonneId, t.sujetId, t.contactId)
+            journaliserDeplacement(t.titre, t.colonneId, colonneId, t.sujetId, t.contactId, id)
             toucherSujet(t.sujetId)
         }
         notifyChanged()
@@ -410,15 +435,18 @@ object Repo {
     /** Déplace une tâche à la fin d'une colonne. */
     fun moveTache(id: Long, colonneId: Long) = deplacerTache(id, colonneId, Int.MAX_VALUE)
 
-    private fun journaliserDeplacement(titre: String, de: Long, vers: Long, sujetId: Long?, contactId: Long?) {
+    private fun journaliserDeplacement(
+        titre: String, de: Long, vers: Long, sujetId: Long?, contactId: Long?, tacheId: Long
+    ) {
         val cols = colonnes().associateBy { it.id }
         val cible = cols[vers] ?: return
         val texte = if (cible.terminee) "Tâche terminée : $titre"
         else "« $titre » : ${cols[de]?.nom ?: "?"} → ${cible.nom}"
-        journaliser(TypeJournal.TACHE, texte, sujetId, contactId)
+        journaliser(TypeJournal.TACHE, texte, sujetId, contactId, tacheId)
     }
 
     fun deleteTache(id: Long) {
+        w.delete("tache_liens", "tache_id=?", arrayOf(id.toString()))
         w.delete("taches", "id=?", arrayOf(id.toString()))
         notifyChanged()
     }
@@ -474,6 +502,7 @@ object Repo {
 
     fun deleteAppel(a: Appel) {
         a.fichier?.let { runCatching { File(it).delete() } }
+        oublierLiens(TypeLien.APPEL, a.id)
         w.delete("appels", "id=?", arrayOf(a.id.toString()))
         notifyChanged()
     }
@@ -516,7 +545,8 @@ object Repo {
         objet = c.str("objet"),
         contenu = c.str("contenu"),
         date = c.lng("date"),
-        messageId = c.strN("message_id")
+        messageId = c.strN("message_id"),
+        compteId = c.lngN("compte_id")
     )
 
     fun echanges(): List<Echange> =
@@ -553,6 +583,7 @@ object Repo {
             put("contenu", e.contenu)
             put("date", e.date)
             if (e.messageId == null) putNull("message_id") else put("message_id", e.messageId)
+            putN("compte_id", e.compteId)
         }
         val id = if (e.id == 0L) w.insertWithOnConflict("echanges", null, cv, SQLiteDatabase.CONFLICT_IGNORE) else {
             w.update("echanges", cv, "id=?", arrayOf(e.id.toString())); e.id
@@ -564,7 +595,9 @@ object Repo {
 
     fun deleteEchange(id: Long) {
         documentsEchange(id).forEach { runCatching { File(it.chemin).delete() } }
+        documentsEchange(id).forEach { oublierLiens(TypeLien.DOCUMENT, it.id) }
         w.delete("documents", "echange_id=?", arrayOf(id.toString()))
+        oublierLiens(TypeLien.ECHANGE, id)
         w.delete("echanges", "id=?", arrayOf(id.toString()))
         notifyChanged()
     }
@@ -657,7 +690,8 @@ object Repo {
         type = runCatching { TypeJournal.valueOf(c.str("type")) }.getOrDefault(TypeJournal.NOTE),
         texte = c.str("texte"),
         sujetId = c.lngN("sujet_id"),
-        contactId = c.lngN("contact_id")
+        contactId = c.lngN("contact_id"),
+        tacheId = c.lngN("tache_id")
     )
 
     fun journal(depuis: Long): List<EntreeJournal> =
@@ -666,13 +700,20 @@ object Repo {
     fun journalRecent(n: Int): List<EntreeJournal> =
         list("SELECT * FROM journal ORDER BY date DESC LIMIT $n", null, ::journalOf)
 
-    private fun journaliser(type: TypeJournal, texte: String, sujetId: Long? = null, contactId: Long? = null) {
+    private fun journaliser(
+        type: TypeJournal,
+        texte: String,
+        sujetId: Long? = null,
+        contactId: Long? = null,
+        tacheId: Long? = null
+    ) {
         val cv = ContentValues().apply {
             put("date", now())
             put("type", type.name)
             put("texte", texte)
             putN("sujet_id", sujetId)
             putN("contact_id", contactId)
+            putN("tache_id", tacheId)
         }
         w.insert("journal", null, cv)
     }
@@ -684,6 +725,7 @@ object Repo {
             put("texte", e.texte)
             putN("sujet_id", e.sujetId)
             putN("contact_id", e.contactId)
+            putN("tache_id", e.tacheId)
         }
         val id = if (e.id == 0L) w.insert("journal", null, cv) else {
             w.update("journal", cv, "id=?", arrayOf(e.id.toString())); e.id
@@ -766,7 +808,177 @@ object Repo {
 
     fun deleteDocument(d: Document) {
         runCatching { File(d.chemin).delete() }
+        oublierLiens(TypeLien.DOCUMENT, d.id)
         w.delete("documents", "id=?", arrayOf(d.id.toString()))
         notifyChanged()
     }
+
+    // ---------- Éléments liés aux tâches ----------
+    private fun oublierLiens(type: TypeLien, elementId: Long) {
+        w.delete("tache_liens", "type=? AND element_id=?", arrayOf(type.name, elementId.toString()))
+    }
+
+    /** Range un élément dans le dossier d'un sujet (les pièces jointes suivent leur e-mail). */
+    private fun rangerDansSujet(type: TypeLien, elementId: Long, sujetId: Long) {
+        when (type) {
+            TypeLien.APPEL -> w.execSQL("UPDATE appels SET sujet_id=? WHERE id=?", arrayOf<Any>(sujetId, elementId))
+            TypeLien.ECHANGE -> w.execSQL("UPDATE echanges SET sujet_id=? WHERE id=?", arrayOf<Any>(sujetId, elementId))
+            TypeLien.DOCUMENT -> w.execSQL(
+                "UPDATE documents SET sujet_id=? WHERE id=? AND echange_id IS NULL",
+                arrayOf<Any>(sujetId, elementId)
+            )
+        }
+    }
+
+    /** Tous les éléments d'une tâche rejoignent le dossier de son sujet. */
+    private fun propagerSujet(tacheId: Long, sujetId: Long) {
+        liensTache(tacheId).forEach { (type, eid) -> rangerDansSujet(type, eid, sujetId) }
+        toucherSujet(sujetId)
+    }
+
+    fun liensTache(tacheId: Long): List<Pair<TypeLien, Long>> =
+        list("SELECT type, element_id FROM tache_liens WHERE tache_id=? ORDER BY date", arrayOf(tacheId.toString())) { c ->
+            runCatching { TypeLien.valueOf(c.str("type")) }.getOrDefault(TypeLien.DOCUMENT) to c.lng("element_id")
+        }
+
+    private fun description(type: TypeLien, elementId: Long): String = when (type) {
+        TypeLien.APPEL -> list("SELECT * FROM appels WHERE id=?", arrayOf(elementId.toString()), ::appelOf).firstOrNull()
+            ?.let { a -> "appel ${a.type.label.lowercase()} du ${dateCourte(a.date)}" } ?: "appel"
+        TypeLien.ECHANGE -> list("SELECT * FROM echanges WHERE id=?", arrayOf(elementId.toString()), ::echangeOf).firstOrNull()
+            ?.let { e -> e.canal.label.lowercase() + if (e.objet.isNotBlank()) " « ${e.objet} »" else "" } ?: "message"
+        TypeLien.DOCUMENT -> list("SELECT * FROM documents WHERE id=?", arrayOf(elementId.toString()), ::documentOf).firstOrNull()
+            ?.let { d -> "${d.type.label.lowercase()} « ${d.nom} »" } ?: "document"
+    }
+
+    private fun dateCourte(ms: Long): String =
+        java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.FRANCE).format(java.util.Date(ms))
+
+    /** Lie un élément à une tâche et le range dans le dossier du sujet de la tâche. */
+    fun lierTache(tacheId: Long, type: TypeLien, elementId: Long, notifier: Boolean = true) {
+        if (elementId <= 0) return
+        val t = tache(tacheId) ?: return
+        val cv = ContentValues().apply {
+            put("tache_id", tacheId)
+            put("type", type.name)
+            put("element_id", elementId)
+            put("date", now())
+        }
+        val ok = w.insertWithOnConflict("tache_liens", null, cv, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        if (ok) {
+            if (t.sujetId != null) {
+                rangerDansSujet(type, elementId, t.sujetId)
+                toucherSujet(t.sujetId)
+            }
+            journaliser(TypeJournal.TACHE, "🔗 « ${t.titre} » : ${description(type, elementId)} lié", t.sujetId, t.contactId, tacheId)
+        }
+        if (notifier) notifyChanged()
+    }
+
+    fun delierTache(tacheId: Long, type: TypeLien, elementId: Long) {
+        val t = tache(tacheId) ?: return
+        val n = w.delete(
+            "tache_liens", "tache_id=? AND type=? AND element_id=?",
+            arrayOf(tacheId.toString(), type.name, elementId.toString())
+        )
+        if (n > 0) {
+            journaliser(TypeJournal.TACHE, "« ${t.titre} » : ${description(type, elementId)} retiré", t.sujetId, t.contactId, tacheId)
+        }
+        notifyChanged()
+    }
+
+    fun appelsTache(tacheId: Long): List<Appel> = list(
+        "SELECT a.* FROM appels a JOIN tache_liens l ON l.element_id = a.id AND l.type = 'APPEL' " +
+            "WHERE l.tache_id=? ORDER BY a.date DESC",
+        arrayOf(tacheId.toString()), ::appelOf
+    )
+
+    fun echangesTache(tacheId: Long): List<Echange> = list(
+        "SELECT e.* FROM echanges e JOIN tache_liens l ON l.element_id = e.id AND l.type = 'ECHANGE' " +
+            "WHERE l.tache_id=? ORDER BY e.date DESC",
+        arrayOf(tacheId.toString()), ::echangeOf
+    )
+
+    fun documentsTache(tacheId: Long): List<Document> = list(
+        "SELECT d.* FROM documents d JOIN tache_liens l ON l.element_id = d.id AND l.type = 'DOCUMENT' " +
+            "WHERE l.tache_id=? ORDER BY d.date DESC",
+        arrayOf(tacheId.toString()), ::documentOf
+    )
+
+    /** Nombre d'éléments liés à chaque tâche (badge 🔗 sur les cartes). */
+    fun nbLiensParTache(): Map<Long, Int> =
+        list("SELECT tache_id, COUNT(*) AS n FROM tache_liens GROUP BY tache_id", null) { c ->
+            c.lng("tache_id") to c.lng("n").toInt()
+        }.toMap()
+
+    /** Historique d'une tâche : création, déplacements, priorité, éléments liés/retirés, actions. */
+    fun historiqueTache(tacheId: Long): List<EntreeJournal> =
+        list("SELECT * FROM journal WHERE tache_id=? ORDER BY date DESC", arrayOf(tacheId.toString()), ::journalOf)
+
+    /** Note une action lancée depuis une tâche (appel, SMS, e-mail, photo) dans son historique. */
+    fun noterActionTache(tacheId: Long, texte: String) {
+        val t = tache(tacheId) ?: return
+        journaliser(TypeJournal.TACHE, "« ${t.titre} » : $texte", t.sujetId, t.contactId, tacheId)
+        notifyChanged()
+    }
+
+    /** Appels récents (pour en lier à une tâche). */
+    fun appelsRecents(limite: Int = 200): List<Appel> =
+        list("SELECT * FROM appels ORDER BY date DESC LIMIT $limite", null, ::appelOf)
+
+    // ---------- Boîtes mail ----------
+    private fun compteOf(c: Cursor) = CompteMail(
+        id = c.lng("id"),
+        nom = c.str("nom"),
+        imapHote = c.str("imap_hote"),
+        imapPort = c.lng("imap_port").toInt(),
+        smtpHote = c.str("smtp_hote"),
+        smtpPort = c.lng("smtp_port").toInt(),
+        utilisateur = c.str("utilisateur"),
+        motDePasse = c.str("mot_de_passe"),
+        auto = c.lng("auto") != 0L,
+        dernierSync = c.lng("dernier_sync"),
+        erreur = c.strN("erreur")
+    )
+
+    fun comptesMail(): List<CompteMail> = list("SELECT * FROM comptes_mail ORDER BY id", null, ::compteOf)
+
+    fun compteMail(id: Long): CompteMail? =
+        list("SELECT * FROM comptes_mail WHERE id=?", arrayOf(id.toString()), ::compteOf).firstOrNull()
+
+    fun saveCompteMail(c: CompteMail): Long {
+        val cv = ContentValues().apply {
+            put("nom", c.nom.trim())
+            put("imap_hote", c.imapHote.trim())
+            put("imap_port", c.imapPort)
+            put("smtp_hote", c.smtpHote.trim())
+            put("smtp_port", c.smtpPort)
+            put("utilisateur", c.utilisateur.trim())
+            put("mot_de_passe", c.motDePasse)
+            put("auto", if (c.auto) 1 else 0)
+        }
+        val id = if (c.id == 0L) w.insert("comptes_mail", null, cv) else {
+            w.update("comptes_mail", cv, "id=?", arrayOf(c.id.toString())); c.id
+        }
+        notifyChanged()
+        return id
+    }
+
+    fun etatSyncCompte(id: Long, date: Long?, erreur: String?) {
+        val cv = ContentValues().apply {
+            if (date != null) put("dernier_sync", date)
+            if (erreur == null) putNull("erreur") else put("erreur", erreur)
+        }
+        w.update("comptes_mail", cv, "id=?", arrayOf(id.toString()))
+    }
+
+    fun deleteCompteMail(id: Long) {
+        w.delete("comptes_mail", "id=?", arrayOf(id.toString()))
+        notifyChanged()
+    }
+
+    /** Tâches auxquelles un élément est lié (historique de l'élément). */
+    fun tachesLiees(type: TypeLien, elementId: Long): List<Tache> = list(
+        "SELECT t.* FROM taches t JOIN tache_liens l ON l.tache_id = t.id WHERE l.type=? AND l.element_id=?",
+        arrayOf(type.name, elementId.toString()), ::tacheOf
+    )
 }

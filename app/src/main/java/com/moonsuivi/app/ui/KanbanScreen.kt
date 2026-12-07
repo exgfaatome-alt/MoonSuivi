@@ -430,8 +430,11 @@ fun TacheCarte(
     val ech = t.echeance
     val enRetard = ech != null && ech < debutJour(System.currentTimeMillis()) && !termine
     val urgente = t.priorite >= PRIORITE_URGENTE && !termine
+    val ouvrirEcran = LocalOuvrir.current
+    val nbLiens = LocalNbLiens.current[t.id] ?: 0
     Card(
-        onClick = onClick,
+        // Une tâche existante s'ouvre dans sa fiche complète (éléments liés, actions, historique)
+        onClick = { if (t.id != 0L && ouvrirEcran != null) ouvrirEcran(Ecran.TacheDetail(t.id)) else onClick() },
         modifier = Modifier.fillMaxWidth(),
         border = if (urgente) BorderStroke(2.dp, couleurPriorite(PRIORITE_URGENTE)) else null
     ) {
@@ -470,8 +473,15 @@ fun TacheCarte(
                     color = if (enRetard) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (nbLiens > 0) {
+                Text(
+                    "🔗 $nbLiens élément(s) lié(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             if (t.contactId != null) {
-                ActionsContact(t.contactId, t.sujetId, t.titre, compact = true)
+                ActionsContact(t.contactId, t.sujetId, t.titre, compact = true, tacheId = t.id)
             }
             if (onMove != null && col != null) {
                 val i = colonnes.indexOfFirst { it.id == col.id }

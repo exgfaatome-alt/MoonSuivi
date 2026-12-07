@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,13 +49,17 @@ fun MessageDialog(
     sujetId: Long? = null,
     objet: String = "",
     destination: String? = null,
+    compteId: Long? = null,
+    tacheId: Long? = null,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val contacts = rememberData { Repo.contacts() }
     val sujets = rememberData { Repo.sujets() }
-    val config = remember { Prefs.mail(ctx) }
+    val comptes = rememberData { Repo.comptesMail().filter { it.configure } }
+    var compteChoisi by remember { mutableStateOf(compteId) }
+    val compte = comptes.firstOrNull { it.id == compteChoisi } ?: comptes.firstOrNull()
     var mode by remember { mutableStateOf(type) }
     var cid by remember { mutableStateOf(contactId) }
     var sid by remember { mutableStateOf(sujetId) }
@@ -65,16 +70,20 @@ fun MessageDialog(
     var erreur by remember { mutableStateOf<String?>(null) }
     var pieces by remember { mutableStateOf(emptySet<Long>()) }
     var choixPieces by remember { mutableStateOf(false) }
-    val docsDossier = rememberData(sid) { sid?.let { Repo.documentsSujet(it) } ?: emptyList() }
+    val docsDossier = rememberData(sid, tacheId) {
+        ((tacheId?.let { Repo.documentsTache(it) } ?: emptyList()) +
+            (sid?.let { Repo.documentsSujet(it) } ?: emptyList())).distinctBy { it.id }
+    }
     val fichiersJoints = docsDossier.filter { it.id in pieces }
 
     fun journaliser(canal: Canal, messageId: String?) {
         val adresse = dest.trim()
         val contact = cid
             ?: (if (mode == TypeMessage.EMAIL) Repo.findContactByEmail(adresse) else Repo.findContactByPhone(adresse))?.id
-        Repo.saveEchange(
+        val idEchange = Repo.saveEchange(
             Echange(
                 canal = canal,
+                compteId = if (canal.estEmail) compte?.id else null,
                 contactId = contact,
                 sujetId = sid,
                 adresse = adresse,
@@ -84,6 +93,8 @@ fun MessageDialog(
                 messageId = messageId
             )
         )
+        // Envoyé depuis une tâche : le message est lié à la tâche (et rangé dans le dossier de son sujet)
+        if (tacheId != null) Repo.lierTache(tacheId, TypeLien.ECHANGE, idEchange)
     }
 
     fun envoyerSms() {
@@ -112,11 +123,13 @@ fun MessageDialog(
             mode == TypeMessage.SMS -> {
                 if (Sms.peutEnvoyer(ctx)) envoyerSms() else permissionSms.launch(Manifest.permission.SEND_SMS)
             }
-            config.configuree -> {
+            compte != null -> {
                 envoi = true
                 scope.launch {
                     try {
-                        val mid = withContext(Dispatchers.IO) { Courrier.envoyer(config, dest.trim(), obj, texte, fichiersJoints.map { java.io.File(it.chemin) }) }
+                        val mid = withContext(Dispatchers.IO) {
+                            Courrier.envoyer(compte.config(), dest.trim(), obj, texte, fichiersJoints.map { java.io.File(it.chemin) })
+                        }
                         journaliser(Canal.EMAIL_ENVOYE, mid)
                         onDismiss()
                     } catch (e: Exception) {
@@ -185,12 +198,20 @@ fun MessageDialog(
                 }
             }
         }
+        if (mode == TypeMessage.EMAIL && comptes.size > 1) {
+            ChoiceField(
+                "Envoyer depuis",
+                comptes.map<CompteMail, Pair<Long?, String>> { it.id to "${it.libelle} (${it.utilisateur})" },
+                compte?.id,
+                { compteChoisi = it }
+            )
+        }
         Text(
             when {
                 mode == TypeMessage.SMS -> "Le SMS est envoyé directement depuis votre forfait."
-                config.configuree -> "Envoyé depuis ${config.utilisateur}."
-                else -> "Messagerie non configurée : l'e-mail s'ouvrira dans votre appli de messagerie. " +
-                    "Configurez-la dans Réglages ⚙ pour envoyer directement."
+                compte != null -> "Envoyé depuis ${compte.utilisateur}."
+                else -> "Aucune boîte mail configurée : l'e-mail s'ouvrira dans votre appli de messagerie. " +
+                    "Ajoutez une boîte dans Réglages ⚙ pour envoyer directement."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -238,6 +259,7 @@ fun EchangeLigne(e: Echange, contact: String?, onClick: () -> Unit) {
 @Composable
 fun EchangeDialog(initial: Echange, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
+    val comptesBoites = rememberData { Repo.comptesMail() }
     val contacts = rememberData { Repo.contacts() }
     val sujets = rememberData { Repo.sujets() }
     var e by remember(initial) { mutableStateOf(initial) }
@@ -270,6 +292,9 @@ fun EchangeDialog(initial: Echange, onDismiss: () -> Unit) {
             )
         } else {
             Text("${jourHeure(e.date)} · ${e.adresse}", style = MaterialTheme.typography.bodySmall)
+            e.compteId?.let { cid -> comptesBoites.firstOrNull { it.id == cid } }?.let { b ->
+                Text("📮 Boîte : ${b.libelle}", style = MaterialTheme.typography.labelSmall)
+            }
             if (e.objet.isNotBlank()) Text(e.objet, fontWeight = FontWeight.Bold)
             SelectionContainer {
                 Text(e.contenu.ifBlank { "(message vide)" }, style = MaterialTheme.typography.bodyMedium)
@@ -277,6 +302,7 @@ fun EchangeDialog(initial: Echange, onDismiss: () -> Unit) {
         }
         ChoiceField("Contact", optionsContacts(contacts), e.contactId, { e = e.copy(contactId = it) })
         ChoiceField("Sujet", optionsSujets(sujets), e.sujetId, { e = e.copy(sujetId = it) })
+        if (!nouveau) TachesLiees(TypeLien.ECHANGE, initial.id)
         if (!nouveau && e.contactId != null) {
             Row {
                 TextButton(onClick = {
@@ -301,6 +327,7 @@ fun EchangeDialog(initial: Echange, onDismiss: () -> Unit) {
             sujetId = e.sujetId,
             objet = objetReponse,
             destination = e.adresse.ifBlank { null },
+            compteId = e.compteId,
             onDismiss = { repondre = null; onDismiss() }
         )
     }
@@ -308,7 +335,7 @@ fun EchangeDialog(initial: Echange, onDismiss: () -> Unit) {
 
 /** Choisir qui appeler (depuis un sujet). */
 @Composable
-fun ChoixAppelDialog(contactIds: List<Long>, sujetId: Long? = null, onDismiss: () -> Unit) {
+fun ChoixAppelDialog(contactIds: List<Long>, sujetId: Long? = null, tacheId: Long? = null, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val tous = rememberData { Repo.contacts() }
     val liste = remember(tous, contactIds) {
@@ -328,7 +355,7 @@ fun ChoixAppelDialog(contactIds: List<Long>, sujetId: Long? = null, onDismiss: (
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clickable { appeler(ctx, num, sujetId); onDismiss() }
+                                    .clickable { appeler(ctx, num, sujetId, tacheId); onDismiss() }
                                     .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -354,33 +381,72 @@ fun ChoixAppelDialog(contactIds: List<Long>, sujetId: Long? = null, onDismiss: (
  * [compact] = petites icônes (cartes du kanban), sinon boutons avec libellé.
  */
 @Composable
-fun ActionsContact(contactId: Long?, sujetId: Long?, objet: String, compact: Boolean = false) {
+fun ActionsContact(
+    contactId: Long?,
+    sujetId: Long?,
+    objet: String,
+    compact: Boolean = false,
+    tacheId: Long? = null
+) {
     val ctx = LocalContext.current
     val contact = rememberData(contactId) { contactId?.let { Repo.contact(it) } }
     var redaction by remember { mutableStateOf<TypeMessage?>(null) }
     var choixAppel by remember { mutableStateOf(false) }
     val tel = contact?.let { telephonesDe(it) }.orEmpty()
     val mails = contact?.let { emailsDe(it) }.orEmpty()
+    var photoEnCours by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Photo prise depuis une tâche : rangée dans le dossier du sujet et liée à la tâche
+    val prendrePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val chemin = photoEnCours
+        photoEnCours = null
+        if (chemin != null) {
+            val f = java.io.File(chemin)
+            if (ok && f.exists() && f.length() > 0) {
+                val idDoc = Repo.saveDocument(
+                    Document(
+                        sujetId = sujetId, type = TypeDocument.PHOTO, nom = f.name,
+                        chemin = chemin, mime = "image/jpeg", taille = f.length()
+                    )
+                )
+                if (tacheId != null) Repo.lierTache(tacheId, TypeLien.DOCUMENT, idDoc)
+            } else {
+                f.delete()
+            }
+        }
+    }
+    val surPhoto: () -> Unit = {
+        val f = Fichiers.nouvellePhoto(ctx, sujetId ?: 0L)
+        photoEnCours = f.absolutePath
+        runCatching { prendrePhoto.launch(Fichiers.uriPour(ctx, f)) }.onFailure { photoEnCours = null }
+    }
 
     val surAppel: () -> Unit = {
         if (tel.size == 1) {
-            appeler(ctx, tel[0], sujetId)
+            appeler(ctx, tel[0], sujetId, tacheId)
         } else {
             choixAppel = true
         }
     }
 
     if (compact) {
-        if (contact == null) return
+        if (contact == null && tacheId == null) return
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = surAppel, enabled = tel.isNotEmpty(), modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.Phone, "Appeler ${contact.nom}", modifier = Modifier.size(18.dp))
+            if (contact != null) {
+                IconButton(onClick = surAppel, enabled = tel.isNotEmpty(), modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Phone, "Appeler ${contact.nom}", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = { redaction = TypeMessage.SMS }, enabled = tel.isNotEmpty(), modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Send, "SMS à ${contact.nom}", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = { redaction = TypeMessage.EMAIL }, enabled = mails.isNotEmpty(), modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Email, "E-mail à ${contact.nom}", modifier = Modifier.size(18.dp))
+                }
             }
-            IconButton(onClick = { redaction = TypeMessage.SMS }, enabled = tel.isNotEmpty(), modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.Send, "SMS à ${contact.nom}", modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = { redaction = TypeMessage.EMAIL }, enabled = mails.isNotEmpty(), modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.Email, "E-mail à ${contact.nom}", modifier = Modifier.size(18.dp))
+            if (tacheId != null) {
+                IconButton(onClick = surPhoto, modifier = Modifier.size(32.dp)) {
+                    Text("📷", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     } else {
@@ -395,26 +461,32 @@ fun ActionsContact(contactId: Long?, sujetId: Long?, objet: String, compact: Boo
                     Text("Appeler")
                 }
             }
-            Infobulle("Envoyer un SMS (rattaché au sujet)") {
+            Infobulle("Envoyer un SMS (rangé avec la tâche et le sujet)") {
                 FilledTonalButton(onClick = { redaction = TypeMessage.SMS }, enabled = contact == null || tel.isNotEmpty()) {
                     Text("SMS")
                 }
             }
-            Infobulle("Envoyer un e-mail (rattaché au sujet)") {
+            Infobulle("Envoyer un e-mail (rangé avec la tâche et le sujet)") {
                 FilledTonalButton(onClick = { redaction = TypeMessage.EMAIL }, enabled = contact == null || mails.isNotEmpty()) {
                     Text("E-mail")
+                }
+            }
+            if (tacheId != null) {
+                Infobulle("Prendre une photo : elle est liée à la tâche et rangée dans le dossier du sujet") {
+                    FilledTonalButton(onClick = surPhoto) { Text("📷 Photo") }
                 }
             }
         }
     }
 
-    if (choixAppel) ChoixAppelDialog(listOfNotNull(contactId), sujetId) { choixAppel = false }
+    if (choixAppel) ChoixAppelDialog(listOfNotNull(contactId), sujetId, tacheId) { choixAppel = false }
     redaction?.let { t ->
         MessageDialog(
             type = t,
             contactId = contactId,
             sujetId = sujetId,
             objet = if (t == TypeMessage.EMAIL) objet else "",
+            tacheId = tacheId,
             onDismiss = { redaction = null }
         )
     }

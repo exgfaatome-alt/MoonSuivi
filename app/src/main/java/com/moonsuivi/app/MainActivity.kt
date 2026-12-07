@@ -154,11 +154,18 @@ fun App(partage: MutableState<Echange?>) {
         Ecran.Reglages -> "Réglages"
         Ecran.Aide -> "Aide"
         is Ecran.Dossier -> "Dossier"
+        is Ecran.TacheDetail -> "Tâche"
         is Ecran.SujetDetail -> "Sujet"
         is Ecran.ContactDetail -> "Contact"
     }
 
-    CompositionLocalProvider(LocalColonnes provides colonnes) {
+    val nbLiens = rememberData { Repo.nbLiensParTache() }
+
+    CompositionLocalProvider(
+        LocalColonnes provides colonnes,
+        LocalOuvrir provides ouvrir,
+        LocalNbLiens provides nbLiens
+    ) {
         ModalNavigationDrawer(
             drawerState = tiroir,
             drawerContent = {
@@ -249,6 +256,7 @@ fun App(partage: MutableState<Echange?>) {
                         Ecran.Reglages -> ReglagesScreen { maj = it }
                         Ecran.Aide -> AideScreen()
                         is Ecran.Dossier -> key(e.sujetId) { DossierScreen(e.sujetId, ouvrir) }
+                        is Ecran.TacheDetail -> key(e.id) { TacheDetailScreen(e.id, ouvrir) }
                         is Ecran.SujetDetail -> key(e.id) { SujetDetailScreen(e.id, ouvrir) }
                         is Ecran.ContactDetail -> key(e.id) { ContactDetailScreen(e.id, ouvrir) }
                     }

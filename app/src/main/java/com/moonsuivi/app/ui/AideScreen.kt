@@ -41,6 +41,19 @@ private val AIDE_TACHES = SectionAide(
         "(carte encadrée de rouge). Filtres « Haute et + » / « Urgentes » et « Trier par priorité » en haut du tableau."
 )
 
+private val AIDE_TACHE = SectionAide(
+    "📋", "Fiche d'une tâche",
+    "Touchez une tâche pour ouvrir sa fiche.\n" +
+        "• Actions : Appeler, SMS, E-mail, 📷 Photo, 📎 Fichier. Ce que vous faites depuis la tâche y est lié " +
+        "automatiquement (l'appel apparaît une fois terminé).\n" +
+        "• Éléments liés : « + » dans Appels, Photos et documents, E-mails et SMS pour lier un ou plusieurs éléments " +
+        "existants (ex. des images du dossier). ✕ retire un élément de la tâche (il reste dans le dossier).\n" +
+        "• Tout élément lié est rangé automatiquement dans le dossier du sujet de la tâche ; si vous changez le sujet " +
+        "de la tâche, ses éléments le suivent.\n" +
+        "• Historique : création, déplacements, priorité, sujet, éléments liés ou retirés, actions lancées.\n" +
+        "• Sur un appel, un message ou une pièce, « 🔗 Lié aux tâches » montre les tâches concernées."
+)
+
 private val AIDE_AGENDA = SectionAide(
     "📅", "Agenda",
     "• Les points sous un jour indiquent des tâches à échéance (vert) et des appels (orange).\n" +
@@ -81,7 +94,9 @@ private val AIDE_ECHANGES = SectionAide(
     "✉️", "Appels, e-mails et SMS",
     "• Tous les appels sont enregistrés automatiquement (entrants, sortants, manqués), avec le bon contact.\n" +
         "• Les SMS reçus de vos contacts sont enregistrés automatiquement.\n" +
-        "• Les e-mails de vos contacts sont relevés toutes les 30 minutes (messagerie à configurer dans Réglages).\n" +
+        "• Les e-mails de vos contacts sont relevés toutes les 30 minutes, dans toutes vos boîtes mail " +
+        "(Réglages › Boîtes mail : ajoutez-en autant que vous voulez).\n" +
+        "• À l'envoi d'un e-mail, choisissez la boîte d'expédition ; une réponse part par défaut de la boîte qui a reçu le message.\n" +
         "• « Synchroniser » relève immédiatement le journal d'appels et la boîte e-mail.\n" +
         "• Touchez un échange pour le lire, le rattacher à un sujet, répondre ou rappeler.\n" +
         "• Une réponse à un e-mail est rangée automatiquement dans le même sujet (même objet).\n" +
@@ -103,7 +118,8 @@ private val AIDE_REGLAGES = SectionAide(
     "• Autorisations : téléphone, SMS, micro, contacts.\n" +
         "• Rester actif : garde MoonSuivi en marche en arrière-plan ; désactivez l'optimisation de batterie.\n" +
         "• Organisation : colonnes du kanban, catégories de sujets.\n" +
-        "• Messagerie : adresse, mot de passe d'application (Gmail), serveurs IMAP/SMTP — « Enregistrer et tester ».\n" +
+        "• Boîtes mail : ajoutez une ou plusieurs boîtes (Pro, Perso…) ; ↻ relève une boîte tout de suite ; " +
+        "touchez une boîte pour la modifier ou la supprimer.\n" +
         "• Appels : enregistrement automatique et source audio.\n" +
         "• Mises à jour : vérification automatique au démarrage, ou « Vérifier maintenant »."
 )
@@ -131,7 +147,7 @@ private val FAQ = SectionAide(
 )
 
 val GUIDE: List<SectionAide> = listOf(
-    AIDE_ACCUEIL, AIDE_TACHES, AIDE_AGENDA, AIDE_SUJETS, AIDE_DOSSIER, AIDE_CONTACTS,
+    AIDE_ACCUEIL, AIDE_TACHES, AIDE_TACHE, AIDE_AGENDA, AIDE_SUJETS, AIDE_DOSSIER, AIDE_CONTACTS,
     AIDE_ECHANGES, AIDE_APPELS, AIDE_JOURNAL, AIDE_REGLAGES, FAQ
 )
 
@@ -139,6 +155,7 @@ val GUIDE: List<SectionAide> = listOf(
 fun aidePour(e: Ecran): SectionAide = when (e) {
     Ecran.Accueil -> AIDE_ACCUEIL
     Ecran.Tableau -> AIDE_TACHES
+    is Ecran.TacheDetail -> AIDE_TACHE
     Ecran.Agenda -> AIDE_AGENDA
     Ecran.Sujets, is Ecran.SujetDetail -> AIDE_SUJETS
     is Ecran.Dossier -> AIDE_DOSSIER

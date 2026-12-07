@@ -95,19 +95,6 @@ fun ReglagesScreen(onMaj: (InfoMaj) -> Unit) {
     var auto by remember { mutableStateOf(Prefs.autoRecord(ctx)) }
     var source by remember { mutableStateOf(Prefs.audioSource(ctx)) }
 
-    // Messagerie
-    val initial = remember { Prefs.mail(ctx) }
-    var fournisseur by remember { mutableStateOf("") }
-    var adresse by remember { mutableStateOf(initial.utilisateur) }
-    var motDePasse by remember { mutableStateOf(initial.motDePasse) }
-    var imapHote by remember { mutableStateOf(initial.imapHote) }
-    var imapPort by remember { mutableStateOf(initial.imapPort.toString()) }
-    var smtpHote by remember { mutableStateOf(initial.smtpHote) }
-    var smtpPort by remember { mutableStateOf(initial.smtpPort.toString()) }
-    var releveAuto by remember { mutableStateOf(initial.auto) }
-    var testEnCours by remember { mutableStateOf(false) }
-    var resultatMail by remember { mutableStateOf<String?>(null) }
-
     // Mises à jour
     var urlMaj by remember { mutableStateOf(Prefs.majUrl(ctx)) }
     var majAuto by remember { mutableStateOf(Prefs.majAuto(ctx)) }
@@ -192,101 +179,8 @@ fun ReglagesScreen(onMaj: (InfoMaj) -> Unit) {
         }
 
         item {
-            Bloc("Messagerie (suivi des e-mails)") {
-                ChoiceField(
-                    "Fournisseur",
-                    listOf("" to "Choisir pour préremplir…") + Courrier.FOURNISSEURS.map { it.first to it.first },
-                    fournisseur,
-                    { nom ->
-                        fournisseur = nom
-                        Courrier.FOURNISSEURS.firstOrNull { it.first == nom }?.second?.let { p ->
-                            imapHote = p.imapHote; imapPort = p.imapPort.toString()
-                            smtpHote = p.smtpHote; smtpPort = p.smtpPort.toString()
-                        }
-                    }
-                )
-                OutlinedTextField(
-                    value = adresse, onValueChange = { adresse = it },
-                    label = { Text("Votre adresse e-mail") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = motDePasse, onValueChange = { motDePasse = it },
-                    label = { Text("Mot de passe (d'application)") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = imapHote, onValueChange = { imapHote = it },
-                        label = { Text("Serveur IMAP") }, singleLine = true, modifier = Modifier.weight(2f)
-                    )
-                    OutlinedTextField(
-                        value = imapPort, onValueChange = { imapPort = it.filter { c -> c.isDigit() } },
-                        label = { Text("Port") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = smtpHote, onValueChange = { smtpHote = it },
-                        label = { Text("Serveur SMTP") }, singleLine = true, modifier = Modifier.weight(2f)
-                    )
-                    OutlinedTextField(
-                        value = smtpPort, onValueChange = { smtpPort = it.filter { c -> c.isDigit() } },
-                        label = { Text("Port") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Relève automatique (toutes les 30 min)", modifier = Modifier.weight(1f))
-                    Switch(checked = releveAuto, onCheckedChange = { releveAuto = it })
-                }
-                Aide(
-                    "Seuls les e-mails échangés avec vos contacts (adresse renseignée dans leur fiche) sont importés. " +
-                        "Gmail : activez la validation en 2 étapes puis créez un « mot de passe d'application » " +
-                        "sur myaccount.google.com/apppasswords et saisissez-le ici (pas votre mot de passe habituel)."
-                )
-                Button(
-                    enabled = !testEnCours && adresse.isNotBlank() && motDePasse.isNotBlank() &&
-                        imapHote.isNotBlank() && smtpHote.isNotBlank(),
-                    onClick = {
-                        val cfg = ConfigMail(
-                            imapHote = imapHote.trim(),
-                            imapPort = imapPort.toIntOrNull() ?: 993,
-                            smtpHote = smtpHote.trim(),
-                            smtpPort = smtpPort.toIntOrNull() ?: 465,
-                            utilisateur = adresse.trim(),
-                            motDePasse = motDePasse,
-                            auto = releveAuto
-                        )
-                        Prefs.setMail(ctx, cfg)
-                        MailWorker.planifier(ctx)
-                        testEnCours = true
-                        resultatMail = "Connexion en cours…"
-                        scope.launch {
-                            resultatMail = withContext(Dispatchers.IO) {
-                                try {
-                                    Courrier.tester(cfg)
-                                    val n = Courrier.synchroniser(ctx)
-                                    "✅ Connexion réussie — $n e-mail(s) importé(s)"
-                                } catch (e: Exception) {
-                                    "❌ Échec : ${e.message ?: e.javaClass.simpleName}"
-                                }
-                            }
-                            testEnCours = false
-                        }
-                    }
-                ) { Text("Enregistrer et tester") }
-                if (testEnCours) LinearProgressIndicator(Modifier.fillMaxWidth())
-                resultatMail?.let { Text(it) }
-                val dernier = Prefs.mailDernierSync(ctx)
-                if (dernier > 0) Aide("Dernière relève : ${jourHeure(dernier)}")
-                Prefs.mailErreur(ctx)?.let { if (resultatMail == null) Aide("Dernière erreur : $it") }
+            Bloc("Boîtes mail (suivi des e-mails)") {
+                ListeBoitesMail()
             }
         }
 

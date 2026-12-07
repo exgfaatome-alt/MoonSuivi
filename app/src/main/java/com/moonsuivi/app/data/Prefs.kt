@@ -48,19 +48,30 @@ object Prefs {
         .putBoolean("mail_auto", c.auto)
         .apply()
 
+    fun boiteMigree(ctx: Context): Boolean = p(ctx).getBoolean("boite_migree", false)
+    fun setBoiteMigree(ctx: Context) = p(ctx).edit().putBoolean("boite_migree", true).apply()
+
     fun mailDernierSync(ctx: Context): Long = p(ctx).getLong("mail_sync", 0L)
     fun setMailDernierSync(ctx: Context, v: Long) = p(ctx).edit().putLong("mail_sync", v).apply()
     fun mailErreur(ctx: Context): String? = p(ctx).getString("mail_erreur", null)
     fun setMailErreur(ctx: Context, v: String?) = p(ctx).edit().putString("mail_erreur", v).apply()
 
     // ---------- Appel lancé depuis un sujet / une tâche ----------
-    fun setAppelEnAttente(ctx: Context, numero: String, sujetId: Long) = p(ctx).edit()
-        .putString("appel_num", numero).putLong("appel_sujet", sujetId)
+    fun setAppelEnAttente(ctx: Context, numero: String, sujetId: Long?, tacheId: Long?) = p(ctx).edit()
+        .putString("appel_num", numero)
+        .putLong("appel_sujet", sujetId ?: -1L)
+        .putLong("appel_tache", tacheId ?: -1L)
         .putLong("appel_date", System.currentTimeMillis()).apply()
-    fun appelEnAttente(ctx: Context): Triple<String, Long, Long>? {
+
+    fun appelEnAttente(ctx: Context): AppelPrevu? {
         val x = p(ctx)
         val n = x.getString("appel_num", null) ?: return null
-        return Triple(n, x.getLong("appel_sujet", 0L), x.getLong("appel_date", 0L))
+        return AppelPrevu(
+            numero = n,
+            sujetId = x.getLong("appel_sujet", -1L).takeIf { it > 0 },
+            tacheId = x.getLong("appel_tache", -1L).takeIf { it > 0 },
+            date = x.getLong("appel_date", 0L)
+        )
     }
     fun effacerAppelEnAttente(ctx: Context) = p(ctx).edit().remove("appel_num").apply()
 
@@ -105,3 +116,6 @@ data class ConfigMail(
     val configuree: Boolean
         get() = imapHote.isNotBlank() && smtpHote.isNotBlank() && utilisateur.isNotBlank() && motDePasse.isNotBlank()
 }
+
+/** Appel lancé depuis une tâche ou un sujet, en attente d'apparaître dans le journal d'appels. */
+data class AppelPrevu(val numero: String, val sujetId: Long?, val tacheId: Long?, val date: Long)

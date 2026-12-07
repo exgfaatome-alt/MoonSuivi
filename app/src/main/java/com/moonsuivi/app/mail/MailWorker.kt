@@ -20,7 +20,7 @@ class MailWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         // Filet de sécurité : relance le service permanent s'il a été arrêté
         com.moonsuivi.app.service.ServiceActif.demarrer(applicationContext)
         try {
-            if (Prefs.mail(applicationContext).auto) Courrier.synchroniser(applicationContext)
+            Courrier.synchroniser(applicationContext, seulementAuto = true)
         } catch (e: Exception) {
             // l'erreur est mémorisée dans les réglages et affichée à l'utilisateur
         }
@@ -32,8 +32,9 @@ class MailWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
         fun planifier(ctx: Context) {
             val wm = WorkManager.getInstance(ctx)
-            val c = Prefs.mail(ctx)
-            if ((c.configuree && c.auto) || Prefs.resterActif(ctx)) {
+            Courrier.migrerAncienneBoite(ctx)
+            val releveAuto = com.moonsuivi.app.data.Repo.comptesMail().any { it.configure && it.auto }
+            if (releveAuto || Prefs.resterActif(ctx)) {
                 val req = PeriodicWorkRequestBuilder<MailWorker>(30, TimeUnit.MINUTES)
                     .setConstraints(
                         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
